@@ -107,18 +107,7 @@ class ConnectionWrapper:
         column: int = 0,
         timeout: float | None = None,
         model: None = None
-    ) -> list[Record]:
-        ...
-
-    @overload
-    async def fetch_val[T: BaseModel](
-        self,
-        query: Query,
-        *,
-        column: int = 0,
-        timeout: float | None = None,
-        model: type[T]
-    ) -> list[T]:
+    ) -> Any:
         ...
 
     @overload
@@ -129,7 +118,7 @@ class ConnectionWrapper:
         column: int = 0,
         timeout: float | None = None,
         model: Callable[[Record], Result]
-    ) -> list[Result]:
+    ) -> Result:
         ...
 
     async def fetch_val[Result](
@@ -142,7 +131,7 @@ class ConnectionWrapper:
     ) -> Result | Any:
         query_str, params = compile_query(query)
         response = await self._connection.fetchval(query_str, *params, column=column, timeout=timeout)
-        return response if model is None else model(response)
+        return deserialize_record(response, model)
 
     @overload
     async def fetch_row(
@@ -151,7 +140,7 @@ class ConnectionWrapper:
         *,
         timeout: float | None = None,
         model: None = None
-    ) -> list[Record]:
+    ) -> Record | None:
         ...
 
     @overload
@@ -161,7 +150,7 @@ class ConnectionWrapper:
         *,
         timeout: float | None = None,
         model: type[T]
-    ) -> list[T]:
+    ) -> T | None:
         ...
 
     @overload
@@ -171,7 +160,7 @@ class ConnectionWrapper:
         *,
         timeout: float | None = None,
         model: Callable[[Record], Result]
-    ) -> list[Result]:
+    ) -> Result | None:
         ...
 
     async def fetch_row[T: BaseModel, Result](

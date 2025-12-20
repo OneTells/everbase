@@ -67,18 +67,7 @@ class PreparedStatementWrapper:
         column: int = 0,
         timeout: float | None = None,
         model: None = None
-    ) -> list[Record]:
-        ...
-
-    @overload
-    async def fetch_val[T: BaseModel](
-        self,
-        args: Iterable[Any],
-        *,
-        column: int = 0,
-        timeout: float | None = None,
-        model: type[T]
-    ) -> list[T]:
+    ) -> Any:
         ...
 
     @overload
@@ -89,7 +78,7 @@ class PreparedStatementWrapper:
         column: int = 0,
         timeout: float | None = None,
         model: Callable[[Record], Result]
-    ) -> list[Result]:
+    ) -> Result:
         ...
 
     async def fetch_val[Result](
@@ -101,7 +90,7 @@ class PreparedStatementWrapper:
         model: Callable[[Any], Result] | None = None
     ) -> Result | Any:
         response = await self._prepared_statement.fetchval(*args, column=column, timeout=timeout)
-        return response if model is None else model(response)
+        return deserialize_record(response, model)
 
     @overload
     async def fetch_row(
@@ -110,7 +99,7 @@ class PreparedStatementWrapper:
         *,
         timeout: float | None = None,
         model: None = None
-    ) -> list[Record]:
+    ) -> Record | None:
         ...
 
     @overload
@@ -120,7 +109,7 @@ class PreparedStatementWrapper:
         *,
         timeout: float | None = None,
         model: type[T]
-    ) -> list[T]:
+    ) -> T | None:
         ...
 
     @overload
@@ -130,7 +119,7 @@ class PreparedStatementWrapper:
         *,
         timeout: float | None = None,
         model: Callable[[Record], Result]
-    ) -> list[Result]:
+    ) -> Result | None:
         ...
 
     async def fetch_row[T: BaseModel, Result](

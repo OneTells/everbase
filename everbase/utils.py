@@ -35,9 +35,12 @@ def deserialize_records[T: BaseModel, Result](
 
 
 def deserialize_record[T: BaseModel, Result](
-    record: Record,
+    record: Record | None,
     model: type[T] | Callable[[Record], Result] | None
 ) -> Record | Result | T:
+    if record is None:
+        return record
+
     if model is None:
         return record
 
