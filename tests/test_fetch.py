@@ -4,7 +4,7 @@ from typing import Any, cast
 import pytest
 from asyncpg import Record
 from pydantic import BaseModel
-from sqlalchemy import Column, Integer, MetaData, Table, Text, select
+from sqlalchemy import Column, Integer, MetaData, Table, Text, bindparam, select
 
 from everbase import Connection, PreparedStatement
 
@@ -28,7 +28,7 @@ class UserModel(BaseModel):
 # while everbase exposes the same operations as fetch_val/fetch_many.
 class FakeConnection:
     def __init__(self) -> None:
-        self.rows = list(_ROWS)
+        self.rows: list[Record] = list(_ROWS)
         self.value: Any = 42
         self.queries: list[tuple[str, tuple[Any, ...], float | None]] = []
 
@@ -37,6 +37,7 @@ class FakeConnection:
         return self.rows
 
     async def fetchval(self, query: str, *args: Any, column: int = 0, timeout: float | None = None) -> Any:
+        del column
         self.queries.append((query, args, timeout))
         return self.value
 
@@ -54,10 +55,21 @@ class FakeConnection:
         self.queries.append((query, tuple(tuple(row) for row in args), timeout))
         return self.rows
 
+    async def prepare(
+        self,
+        query: str,
+        *,
+        name: str | None = None,
+        timeout: float | None = None,
+    ) -> Any:
+        del name, timeout
+        self.queries.append((query, (), None))
+        return FakePreparedStatement()
+
 
 class FakePreparedStatement:
     def __init__(self) -> None:
-        self.rows = list(_ROWS)
+        self.rows: list[Record] = list(_ROWS)
         self.calls: list[tuple[str, tuple[Any, ...], float | None]] = []
 
     async def fetch(self, *args: Any, timeout: float | None = None) -> list[Record]:
@@ -65,6 +77,7 @@ class FakePreparedStatement:
         return self.rows
 
     async def fetchval(self, *args: Any, column: int = 0, timeout: float | None = None) -> Any:
+        del column
         self.calls.append(("fetchval", args, timeout))
         return 42
 
@@ -90,6 +103,7 @@ class FakePreparedStatement:
         self.calls.append(("executemany", tuple(tuple(row) for row in args), timeout))
 
     async def explain(self, *args: Any, analyze: bool = False) -> list[Record]:
+        del analyze
         self.calls.append(("explain", args, None))
         return self.rows
 
@@ -168,6 +182,30 @@ async def test_fetch_many_with_model(fake_connection: FakeConnection, connection
 
     assert result == [UserModel(id=1, name="alice"), UserModel(id=2, name="bob")]
     assert fake_connection.queries[0][1] == ((1,), (2,))
+
+
+async def test_prepare_collects_parameter_names(fake_connection: FakeConnection, connection: Connection) -> None:
+    statement = await connection.prepare(select(_USERS).where(_USERS.c.id == bindparam("id", type_=Integer)))
+
+    assert statement.parameter_names == ("id",)
+    assert statement.bind_args({"id": 1}) == (1,)
+    assert fake_connection.queries[0][0].endswith("WHERE users.id = $1::INTEGER")
+
+
+def test_prepared_statement_parameter_names() -> None:
+    statement = PreparedStatement(cast(Any, FakePreparedStatement()), ("id", "name"))
+
+    assert statement.parameter_names == ("id", "name")
+    assert statement.bind_args({"name": "alice", "id": 1}) == (1, "alice")
+    assert statement.bind_many_args(
+        [
+            {"id": 1, "name": "alice"},
+            {"id": 2, "name": "bob"},
+        ]
+    ) == [(1, "alice"), (2, "bob")]
+
+    with pytest.raises(KeyError, match="name"):
+        statement.bind_args({"id": 1})
 
 
 async def test_prepared_statement_methods(fake_statement: FakePreparedStatement, statement: PreparedStatement) -> None:

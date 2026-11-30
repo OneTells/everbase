@@ -1,7 +1,7 @@
 from typing import TYPE_CHECKING, Any, assert_type
 
 from asyncpg import Record
-from asyncpg.pool import PoolConnectionProxy
+from asyncpg.pool import Pool, PoolConnectionProxy
 from asyncpg.prepared_stmt import PreparedStatement as AsyncpgPreparedStatement
 from asyncpg.transaction import Transaction
 from pydantic import BaseModel
@@ -46,6 +46,9 @@ if TYPE_CHECKING:
 
         statement = await connection.prepare(query)
         assert_type(statement, PreparedStatement)
+        assert_type(statement.parameter_names, tuple[str, ...])
+        assert_type(statement.bind_args({"id": 1}), tuple[Any, ...])
+        assert_type(statement.bind_many_args([{"id": 1}]), list[tuple[Any, ...]])
         assert_type(await statement.fetch((1,)), list[Record])
         assert_type(await statement.fetch((1,), model=UserModel), list[UserModel])
         assert_type(await statement.fetch_val((1,)), Any)
@@ -64,9 +67,10 @@ if TYPE_CHECKING:
             assert_type(connection, Connection)
 
         async with database:
-            pass
+            assert_type(database.pool, Pool[Record])
 
         await database.connect()
+        assert_type(database.pool, Pool[Record])
         await database.close()
 
     assert_type(compile_query(query), tuple[str, tuple[Any, ...]])

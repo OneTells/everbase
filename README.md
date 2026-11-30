@@ -78,12 +78,22 @@ async def find_user(database: Database, user_id: int) -> UserModel | None:
         statement = await connection.prepare(
             select(User).where(User.id == bindparam("id"))
         )
-        return await statement.fetch_row((user_id,), model=UserModel)
+        return await statement.fetch_row(
+            statement.bind_args({"id": user_id}),
+            model=UserModel,
+        )
 ```
 
 Prepared statements are bound to the connection that created them.
 
+`statement.parameter_names` returns bind names in `$1...$N` order. Use `bind_args()` for one row and
+`bind_many_args()` for batches to convert mappings into the positional arguments expected by asyncpg.
+For a variable-length `IN` list, use `= ANY($1)` with an array parameter instead of an expanding bind parameter.
+
 ## Low-level access
+
+Use `database.pool` to get the underlying asyncpg pool while the database is connected. Prefer `Database.close()`
+rather than closing the pool directly.
 
 Use `connection.raw` to get the underlying asyncpg connection, and `statement.raw` for the underlying prepared
 statement. This is useful for operations that everbase does not wrap.

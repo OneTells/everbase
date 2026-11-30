@@ -7,7 +7,7 @@ from asyncpg.transaction import Transaction
 from pydantic import BaseModel
 from sqlalchemy.sql.elements import DQLDMLClauseElement as Query
 
-from everbase._internal.compile import compile_query, compile_sql
+from everbase._internal.compile import compile_query, compile_sql, compile_sql_with_names
 from everbase._internal.deserialize import deserialize_records, deserialize_row, deserialize_value
 from everbase.prepared import PreparedStatement
 
@@ -16,7 +16,7 @@ type IsolationLevel = Literal["read_committed", "read_uncommitted", "serializabl
 
 class Connection:
     def __init__(self, connection: PoolConnectionProxy) -> None:
-        self._connection = connection
+        self._connection: PoolConnectionProxy = connection
 
     @property
     def raw(self) -> PoolConnectionProxy:
@@ -57,9 +57,9 @@ class Connection:
         name: str | None = None,
         timeout: float | None = None,
     ) -> PreparedStatement:
-        query_str = compile_sql(query)
+        query_str, parameter_names = compile_sql_with_names(query)
         prepared_statement = await self._connection.prepare(query_str, name=name, timeout=timeout)
-        return PreparedStatement(prepared_statement)
+        return PreparedStatement(prepared_statement, parameter_names)
 
     @overload
     async def fetch(

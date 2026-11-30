@@ -29,10 +29,11 @@ class FakeAcquireContext:
 
 class FakePool:
     def __init__(self) -> None:
-        self.closed = False
-        self.acquire_called = False
+        self.closed: bool = False
+        self.acquire_called: bool = False
 
     def acquire(self, *, timeout: float | None = None) -> FakeAcquireContext:
+        del timeout
         self.acquire_called = True
         return FakeAcquireContext()
 
@@ -41,7 +42,7 @@ class FakePool:
 
 
 def make_pool_factory(created: list[FakePool]) -> Callable[..., Any]:
-    async def create_pool(dsn: str, **kwargs: Any) -> Pool:
+    async def create_pool(_dsn: str, **_kwargs: Any) -> Pool:
         pool = FakePool()
         created.append(pool)
         return cast(Any, pool)
@@ -63,14 +64,24 @@ def test_acquire_requires_connection() -> None:
         database.acquire()
 
 
+def test_pool_requires_connection() -> None:
+    database = Database(_DSN)
+
+    with pytest.raises(RuntimeError, match="not connected"):
+        database.pool  # noqa: B018
+
+
 async def test_async_context_manager_connects_and_closes(created_pools: list[FakePool]) -> None:
     database = Database(_DSN)
 
     async with database:
-        assert database._pool is not None  # pyright: ignore[reportPrivateUsage]
+        assert database.pool is created_pools[0]
 
     assert database._pool is None  # pyright: ignore[reportPrivateUsage]
     assert created_pools[0].closed
+
+    with pytest.raises(RuntimeError, match="not connected"):
+        database.pool  # noqa: B018
 
 
 async def test_connect_after_close_creates_new_pool(created_pools: list[FakePool]) -> None:

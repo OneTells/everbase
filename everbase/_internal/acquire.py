@@ -7,7 +7,7 @@ from everbase.connection import Connection
 
 class AcquireContext:
     def __init__(self, context: PoolAcquireContext) -> None:
-        self._context = context
+        self._context: PoolAcquireContext = context
 
     async def __aenter__(self) -> Connection:
         connection = await self._context.__aenter__()

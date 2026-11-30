@@ -80,18 +80,30 @@ async def _run_full_api(database_url: str) -> None:
                 assert many == [UserModel(id=1, name="alice"), UserModel(id=3, name="carol")]
 
                 prepared = await connection.prepare(select(users).where(users.c.id == bindparam("id", type_=Integer)))
-                assert await prepared.fetch((1,), model=UserModel) == [UserModel(id=1, name="alice")]
-                assert await prepared.fetch_val((1,), column=1) == "alice"
-                assert await prepared.fetch_row((2,), model=UserModel) == UserModel(id=2, name="bob")
-                assert await prepared.fetch_row((999,), model=UserModel) is None
-                assert await prepared.fetch_many(((1,), (2,)), model=UserModel) == [
+                assert prepared.parameter_names == ("id",)
+                assert await prepared.fetch(prepared.bind_args({"id": 1}), model=UserModel) == [UserModel(id=1, name="alice")]
+                assert await prepared.fetch_val(prepared.bind_args({"id": 1}), column=1) == "alice"
+                assert await prepared.fetch_row(prepared.bind_args({"id": 2}), model=UserModel) == UserModel(id=2, name="bob")
+                assert await prepared.fetch_row(prepared.bind_args({"id": 999}), model=UserModel) is None
+                assert await prepared.fetch_many(
+                    prepared.bind_many_args([{"id": 1}, {"id": 2}]),
+                    model=UserModel,
+                ) == [
                     UserModel(id=1, name="alice"),
                     UserModel(id=2, name="bob"),
                 ]
-                assert await prepared.explain((1,), analyze=True)
+                assert await prepared.explain(prepared.bind_args({"id": 1}), analyze=True)
 
                 insert_statement = await connection.prepare(insert(users))
-                await insert_statement.execute_many([(4, "dave"), (5, "eve")])
+                assert insert_statement.parameter_names == ("id", "name")
+                await insert_statement.execute_many(
+                    insert_statement.bind_many_args(
+                        [
+                            {"id": 4, "name": "dave"},
+                            {"id": 5, "name": "eve"},
+                        ]
+                    )
+                )
                 assert await connection.fetch_val(select(func.count()).select_from(users)) == 5
 
                 async with connection.transaction():

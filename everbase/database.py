@@ -23,7 +23,7 @@ class Database:
         record_class: type[Record] = Record,
         **connect_kwargs: Any,
     ) -> None:
-        self._dsn = dsn
+        self._dsn: str = dsn
         self._pool_kwargs: dict[str, Any] = {
             "min_size": min_size,
             "max_size": max_size,
@@ -35,13 +35,18 @@ class Database:
         }
 
         self._pool: Pool | None = None
-        self._pool_lock = asyncio.Lock()
+        self._pool_lock: asyncio.Lock = asyncio.Lock()
 
-    def acquire(self, *, timeout: float | None = None) -> AbstractAsyncContextManager[Connection]:
+    @property
+    def pool(self) -> Pool:
+        """The underlying asyncpg pool. Only available while the database is connected."""
         if self._pool is None:
             raise RuntimeError("Database is not connected: use 'async with Database(...)' or await database.connect()")
 
-        return AcquireContext(self._pool.acquire(timeout=timeout))
+        return self._pool
+
+    def acquire(self, *, timeout: float | None = None) -> AbstractAsyncContextManager[Connection]:
+        return AcquireContext(self.pool.acquire(timeout=timeout))
 
     async def connect(self) -> None:
         if self._pool is not None:

@@ -1,4 +1,4 @@
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import Any, overload
 
 from asyncpg import Record
@@ -9,12 +9,35 @@ from everbase._internal.deserialize import deserialize_records, deserialize_row,
 
 
 class PreparedStatement:
-    def __init__(self, prepared_statement: AsyncpgPreparedStatement) -> None:
-        self._prepared_statement = prepared_statement
+    def __init__(
+        self,
+        prepared_statement: AsyncpgPreparedStatement,
+        parameter_names: tuple[str, ...] = (),
+    ) -> None:
+        self._prepared_statement: AsyncpgPreparedStatement = prepared_statement
+        self._parameter_names: tuple[str, ...] = parameter_names
 
     @property
     def raw(self) -> AsyncpgPreparedStatement:
         return self._prepared_statement
+
+    @property
+    def parameter_names(self) -> tuple[str, ...]:
+        """Bind parameter names in the order of the $1..$N placeholders."""
+        return self._parameter_names
+
+    def bind_args(self, values: Mapping[str, Any]) -> tuple[Any, ...]:
+        """Convert named values to positional arguments in placeholder order."""
+        missing = [name for name in self._parameter_names if name not in values]
+
+        if missing:
+            raise KeyError(f"Missing bind parameters: {', '.join(missing)}")
+
+        return tuple(values[name] for name in self._parameter_names)
+
+    def bind_many_args(self, rows: Iterable[Mapping[str, Any]]) -> list[tuple[Any, ...]]:
+        """Convert named batches to positional arguments in placeholder order."""
+        return [self.bind_args(row) for row in rows]
 
     async def explain(
         self,
