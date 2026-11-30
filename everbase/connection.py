@@ -1,4 +1,5 @@
-from typing import Any, Callable, Iterable, Literal, overload
+from collections.abc import Callable, Iterable, Sequence
+from typing import Any, Literal, overload
 
 from asyncpg import Record
 from asyncpg.pool import PoolConnectionProxy
@@ -6,25 +7,27 @@ from asyncpg.transaction import Transaction
 from pydantic import BaseModel
 from sqlalchemy.sql.elements import DQLDMLClauseElement as Query
 
-from everbase.prepared_stmt import PreparedStatementWrapper
-from everbase.utils import compile_query, compile_query_without_params, deserialize_record, deserialize_records
+from everbase._internal.compile import compile_query, compile_sql
+from everbase._internal.deserialize import deserialize_records, deserialize_row, deserialize_value
+from everbase.prepared import PreparedStatement
+
+type IsolationLevel = Literal["read_committed", "read_uncommitted", "serializable", "repeatable_read"]
 
 
-class ConnectionWrapper:
-
+class Connection:
     def __init__(self, connection: PoolConnectionProxy) -> None:
-        self._connection: PoolConnectionProxy = connection
+        self._connection = connection
 
     @property
-    def value(self) -> PoolConnectionProxy:
+    def raw(self) -> PoolConnectionProxy:
         return self._connection
 
     def transaction(
         self,
         *,
-        isolation: Literal['read_committed', 'read_uncommitted', 'serializable', 'repeatable_read'] | None = None,
+        isolation: IsolationLevel | None = None,
         readonly: bool = False,
-        deferrable: bool = False
+        deferrable: bool = False,
     ) -> Transaction:
         return self._connection.transaction(isolation=isolation, readonly=readonly, deferrable=deferrable)
 
@@ -40,43 +43,23 @@ class ConnectionWrapper:
     async def execute_many(
         self,
         query: Query,
-        args: Iterable[Any],
+        args: Iterable[Sequence[Any]],
         *,
         timeout: float | None = None,
     ) -> None:
-        query_str = compile_query_without_params(query)
-        return await self._connection.executemany(query_str, args, timeout=timeout)
+        query_str = compile_sql(query)
+        await self._connection.executemany(query_str, args, timeout=timeout)
 
     async def prepare(
         self,
         query: Query,
         *,
         name: str | None = None,
-        timeout: float | None = None
-    ) -> PreparedStatementWrapper:
-        query_str = compile_query_without_params(query)
+        timeout: float | None = None,
+    ) -> PreparedStatement:
+        query_str = compile_sql(query)
         prepared_statement = await self._connection.prepare(query_str, name=name, timeout=timeout)
-        return PreparedStatementWrapper(prepared_statement)
-
-    @overload
-    async def fetch[T: BaseModel](
-        self,
-        query: Query,
-        *,
-        timeout: float | None = None,
-        model: type[T]
-    ) -> list[T]:
-        ...
-
-    @overload
-    async def fetch[Result](
-        self,
-        query: Query,
-        *,
-        timeout: float | None = None,
-        model: Callable[[Record], Result]
-    ) -> list[Result]:
-        ...
+        return PreparedStatement(prepared_statement)
 
     @overload
     async def fetch(
@@ -84,20 +67,37 @@ class ConnectionWrapper:
         query: Query,
         *,
         timeout: float | None = None,
-        model: None = None
-    ) -> list[Record]:
-        ...
+        model: None = None,
+    ) -> list[Record]: ...
+
+    @overload
+    async def fetch[T: BaseModel](
+        self,
+        query: Query,
+        *,
+        timeout: float | None = None,
+        model: type[T],
+    ) -> list[T]: ...
+
+    @overload
+    async def fetch[Result](
+        self,
+        query: Query,
+        *,
+        timeout: float | None = None,
+        model: Callable[[Record], Result],
+    ) -> list[Result]: ...
 
     async def fetch[T: BaseModel, Result](
         self,
         query: Query,
         *,
         timeout: float | None = None,
-        model: type[T] | Callable[[Record], Result] | None = None
-    ) -> list[T] | list[Result] | list[Record]:
+        model: Any = None,
+    ) -> list[Record] | list[T] | list[Result]:
         query_str, params = compile_query(query)
-        response = await self._connection.fetch(query_str, *params, timeout=timeout)
-        return deserialize_records(response, model)
+        records = await self._connection.fetch(query_str, *params, timeout=timeout)
+        return deserialize_records(records, model)
 
     @overload
     async def fetch_val(
@@ -106,9 +106,8 @@ class ConnectionWrapper:
         *,
         column: int = 0,
         timeout: float | None = None,
-        model: None = None
-    ) -> Any:
-        ...
+        model: None = None,
+    ) -> Any: ...
 
     @overload
     async def fetch_val[Result](
@@ -117,21 +116,20 @@ class ConnectionWrapper:
         *,
         column: int = 0,
         timeout: float | None = None,
-        model: Callable[[Record], Result]
-    ) -> Result:
-        ...
+        model: Callable[[Any], Result],
+    ) -> Result: ...
 
-    async def fetch_val[Result](
+    async def fetch_val(
         self,
         query: Query,
         *,
         column: int = 0,
         timeout: float | None = None,
-        model: Callable[[Any], Result] | None = None
-    ) -> Result | Any:
+        model: Any = None,
+    ) -> Any:
         query_str, params = compile_query(query)
-        response = await self._connection.fetchval(query_str, *params, column=column, timeout=timeout)
-        return deserialize_record(response, model)
+        value = await self._connection.fetchval(query_str, *params, column=column, timeout=timeout)
+        return deserialize_value(value, model)
 
     @overload
     async def fetch_row(
@@ -139,9 +137,8 @@ class ConnectionWrapper:
         query: Query,
         *,
         timeout: float | None = None,
-        model: None = None
-    ) -> Record | None:
-        ...
+        model: None = None,
+    ) -> Record | None: ...
 
     @overload
     async def fetch_row[T: BaseModel](
@@ -149,9 +146,8 @@ class ConnectionWrapper:
         query: Query,
         *,
         timeout: float | None = None,
-        model: type[T]
-    ) -> T | None:
-        ...
+        model: type[T],
+    ) -> T | None: ...
 
     @overload
     async def fetch_row[Result](
@@ -159,62 +155,58 @@ class ConnectionWrapper:
         query: Query,
         *,
         timeout: float | None = None,
-        model: Callable[[Record], Result]
-    ) -> Result | None:
-        ...
+        model: Callable[[Record], Result],
+    ) -> Result | None: ...
 
     async def fetch_row[T: BaseModel, Result](
         self,
         query: Query,
         *,
         timeout: float | None = None,
-        model: type[T] | Callable[[Record], Result] | None = None
-    ) -> Record | Result | T | None:
+        model: Any = None,
+    ) -> Record | T | Result | None:
         query_str, params = compile_query(query)
-        response = await self._connection.fetchrow(query_str, *params, timeout=timeout)
-        return deserialize_record(response, model)
+        record = await self._connection.fetchrow(query_str, *params, timeout=timeout)
+        return deserialize_row(record, model)
 
     @overload
     async def fetch_many(
         self,
         query: Query,
-        args: Iterable[Any],
+        args: Iterable[Sequence[Any]],
         *,
         timeout: float | None = None,
-        model: None = None
-    ) -> list[Record]:
-        ...
+        model: None = None,
+    ) -> list[Record]: ...
 
     @overload
     async def fetch_many[T: BaseModel](
         self,
         query: Query,
-        args: Iterable[Any],
+        args: Iterable[Sequence[Any]],
         *,
         timeout: float | None = None,
-        model: type[T]
-    ) -> list[T]:
-        ...
+        model: type[T],
+    ) -> list[T]: ...
 
     @overload
     async def fetch_many[Result](
         self,
         query: Query,
-        args: Iterable[Any],
+        args: Iterable[Sequence[Any]],
         *,
         timeout: float | None = None,
-        model: Callable[[Record], Result]
-    ) -> list[Result]:
-        ...
+        model: Callable[[Record], Result],
+    ) -> list[Result]: ...
 
     async def fetch_many[T: BaseModel, Result](
         self,
         query: Query,
-        args: Iterable[Any],
+        args: Iterable[Sequence[Any]],
         *,
         timeout: float | None = None,
-        model: type[T] | Callable[[Record], Result] | None = None
-    ) -> list[Record] | list[Result] | list[T]:
-        query_str = compile_query_without_params(query)
-        response = await self._connection.fetchmany(query_str, args, timeout=timeout)
-        return deserialize_records(response, model)
+        model: Any = None,
+    ) -> list[Record] | list[T] | list[Result]:
+        query_str = compile_sql(query)
+        records = await self._connection.fetchmany(query_str, args, timeout=timeout)
+        return deserialize_records(records, model)

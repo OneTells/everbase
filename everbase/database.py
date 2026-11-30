@@ -1,15 +1,16 @@
-from __future__ import annotations
+import asyncio
+from contextlib import AbstractAsyncContextManager
+from types import TracebackType
+from typing import Any, Self
 
-from typing import Any, Generator, Self
+from asyncpg import Record, create_pool
+from asyncpg.pool import Pool
 
-from asyncpg import create_pool, Record
-from asyncpg.pool import Pool as Pool_, PoolAcquireContext as PoolAcquireContext_
-
-from everbase.connection import ConnectionWrapper
+from everbase._internal.acquire import AcquireContext
+from everbase.connection import Connection
 
 
 class Database:
-
     def __init__(
         self,
         dsn: str,
@@ -20,70 +21,50 @@ class Database:
         max_inactive_connection_lifetime: float = 120,
         command_timeout: float = 60,
         record_class: type[Record] = Record,
-        **connect_kwargs
+        **connect_kwargs: Any,
     ) -> None:
         self._dsn = dsn
-        self._kwargs = {
-            'min_size': min_size,
-            'max_size': max_size,
-            'max_queries': max_queries,
-            'max_inactive_connection_lifetime': max_inactive_connection_lifetime,
-            'command_timeout': command_timeout,
-            'record_class': record_class,
-            **connect_kwargs
+        self._pool_kwargs: dict[str, Any] = {
+            "min_size": min_size,
+            "max_size": max_size,
+            "max_queries": max_queries,
+            "max_inactive_connection_lifetime": max_inactive_connection_lifetime,
+            "command_timeout": command_timeout,
+            "record_class": record_class,
+            **connect_kwargs,
         }
 
-        self._pool: Pool_ | None = None
+        self._pool: Pool | None = None
+        self._pool_lock = asyncio.Lock()
 
-    @property
-    def pool(self) -> Pool_:
+    def acquire(self, *, timeout: float | None = None) -> AbstractAsyncContextManager[Connection]:
         if self._pool is None:
-            raise ValueError('Pool is not connected')
+            raise RuntimeError("Database is not connected: use 'async with Database(...)' or await database.connect()")
 
-        return self._pool
-
-    def acquire(self, *, timeout: float | None = None) -> PoolAcquireContextWrapper:
-        if self._pool is None:
-            raise ValueError('Pool is not connected')
-
-        pool_acquire_context = self._pool.acquire(timeout=timeout)
-        return PoolAcquireContextWrapper(pool_acquire_context)
-
-    async def release(self, connection: ConnectionWrapper, *, timeout: float | None = None) -> None:
-        await self._pool.release(connection.value, timeout=timeout)
+        return AcquireContext(self._pool.acquire(timeout=timeout))
 
     async def connect(self) -> None:
         if self._pool is not None:
             return
 
-        self._pool = await create_pool(self._dsn, **self._kwargs)
+        async with self._pool_lock:
+            if self._pool is not None:
+                return
+
+            self._pool = await create_pool(self._dsn, **self._pool_kwargs)
 
     async def close(self) -> None:
-        if self._pool is None:
-            return
+        async with self._pool_lock:
+            pool, self._pool = self._pool, None
 
-        await self._pool.close()
+        self._pool_lock = asyncio.Lock()
+
+        if pool is not None:
+            await pool.close()
 
     async def __aenter__(self) -> Self:
         await self.connect()
         return self
 
-    async def __aexit__(self, *exc: Any) -> None:
+    async def __aexit__(self, exc_type: type[BaseException] | None, exc: BaseException | None, tb: TracebackType | None) -> None:
         await self.close()
-
-
-class PoolAcquireContextWrapper:
-
-    def __init__(self, pool_acquire_context: PoolAcquireContext_) -> None:
-        self._pool_acquire_context = pool_acquire_context
-
-    async def __aenter__(self) -> ConnectionWrapper:
-        connection = await self._pool_acquire_context.__aenter__()
-        return ConnectionWrapper(connection)
-
-    async def __aexit__(self, *exc: Any) -> None:
-        await self._pool_acquire_context.__aexit__(*exc)
-
-    def __await__(self) -> Generator[Any, None, ConnectionWrapper]:
-        connection = yield from self._pool_acquire_context.__await__()
-        return ConnectionWrapper(connection)
